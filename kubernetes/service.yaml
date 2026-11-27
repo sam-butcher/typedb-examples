@@ -1,0 +1,45 @@
+# Two Services for the single TypeDB pod.
+
+# Headless Service: required by the StatefulSet (spec.serviceName). It gives the
+# pod a stable DNS name, typedb-0.typedb-headless.<namespace>.svc.
+apiVersion: v1
+kind: Service
+metadata:
+  name: typedb-headless
+  labels:
+    app.kubernetes.io/name: typedb
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: typedb
+  ports:
+    - name: grpc
+      port: 1729
+      targetPort: grpc
+    - name: http
+      port: 8000
+      targetPort: http
+---
+# ClusterIP Service: what clients connect to, typedb.<namespace>.svc.
+# It only routes to the pod while its readiness probe passes.
+# It is internal to the cluster. See README.md, "Exposing externally".
+apiVersion: v1
+kind: Service
+metadata:
+  name: typedb
+  labels:
+    app.kubernetes.io/name: typedb
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: typedb
+  ports:
+    - name: grpc          # drivers and Console
+      port: 1729
+      targetPort: grpc
+    - name: http          # HTTP API and Studio
+      port: 8000
+      targetPort: http
+    - name: diagnostics   # Prometheus metrics at /diagnostics, unauthenticated
+      port: 4104
+      targetPort: diagnostics

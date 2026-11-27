@@ -1,0 +1,83 @@
+# Nightly backup: a CSI VolumeSnapshot of the TypeDB data volume (PVC data-typedb-0).
+#
+# TypeDB recommends disk snapshots for backup, and they can be taken while the
+# server is running. Snapshots are crash-consistent. On restore, TypeDB recovers
+# from its write-ahead log as it would after a power cut.
+#
+# Uses the cluster's default VolumeSnapshotClass (no volumeSnapshotClassName).
+# Old snapshots are not deleted. See README.md, "Backup and restore".
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: typedb-snapshot
+  labels:
+    app.kubernetes.io/name: typedb
+---
+# Allows creating VolumeSnapshots in this namespace, and nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: typedb-snapshot
+  labels:
+    app.kubernetes.io/name: typedb
+rules:
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshots"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: typedb-snapshot
+  labels:
+    app.kubernetes.io/name: typedb
+subjects:
+  - kind: ServiceAccount
+    name: typedb-snapshot
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: typedb-snapshot
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: typedb-snapshot
+  labels:
+    app.kubernetes.io/name: typedb
+spec:
+  schedule: "0 3 * * *"         # 03:00 UTC daily
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: typedb-snapshot
+        spec:
+          serviceAccountName: typedb-snapshot
+          restartPolicy: Never
+          containers:
+            - name: snapshot
+              image: alpine/k8s:1.36.6
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  NAME="data-typedb-0-$(date -u +%Y%m%d-%H%M%S)"
+                  cat <<EOF | kubectl create -f -
+                  apiVersion: snapshot.storage.k8s.io/v1
+                  kind: VolumeSnapshot
+                  metadata:
+                    name: $NAME
+                    labels:
+                      app.kubernetes.io/name: typedb
+                  spec:
+                    source:
+                      persistentVolumeClaimName: data-typedb-0
+                  EOF
+                  echo "Created VolumeSnapshot $NAME"

@@ -128,3 +128,8 @@ These are located in the `cloud-api-scripts` directory.
 We have examples written in bash, python, and node.js 
 \- which should be adaptable to your language of choice, 
 as well as other API operations. 
+
+## [Kubernetes](/kubernetes)
+
+Plain, commented Kubernetes manifests for running single-node TypeDB Community Edition
+with persistent storage, health probes, the admin password in a Secret, and nightly VolumeSnapshot backups.

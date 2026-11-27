@@ -1,0 +1,109 @@
+# TypeDB Community Edition, single node, with persistent storage.
+#
+# CE does not cluster. Keep replicas at 1: a second replica would get its own
+# empty volume and be a separate, unrelated database. For replication and
+# failover, use TypeDB Enterprise or TypeDB Cloud.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: typedb
+  labels:
+    app.kubernetes.io/name: typedb
+spec:
+  replicas: 1
+  serviceName: typedb-headless
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: typedb
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: typedb
+      annotations:
+        # Picked up by Prometheus setups that use annotation-based pod discovery.
+        # The endpoint is unauthenticated. Prometheus Operator users add a
+        # ServiceMonitor instead (see README.md).
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "4104"
+        prometheus.io/path: "/diagnostics"
+    spec:
+      # On SIGTERM, TypeDB stops accepting work and flushes storage. Give it time
+      # to finish before the kubelet sends SIGKILL.
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: typedb
+          # Pin an exact version. Never use `latest`: an upgrade should be a
+          # deliberate change, made after a snapshot (see README.md, "Upgrading").
+          image: typedb/typedb:3.15.0
+          # The image entrypoint is `typedb server --storage.data-directory=/var/lib/typedb/data`.
+          # These args are appended to it. Any setting in TypeDB's config.yml
+          # can be passed as a dotted flag, e.g. --diagnostics.reporting.metrics=false.
+          args:
+            - --storage.rocksdb.cache-size=1gb
+            - --storage.rocksdb.write-buffers-limit=512mb
+          ports:
+            - name: grpc
+              containerPort: 1729
+            - name: http
+              containerPort: 8000
+            - name: diagnostics
+              containerPort: 4104
+          # Memory is sized from the two flags above:
+          #   cache-size (1gb) + write-buffers-limit (512mb) + 1-2 GiB for queries
+          #   and the process itself = 3Gi.
+          # Change the flags and this together. Requests equal limits, so the
+          # scheduler reserves what TypeDB will use, and the pod is not the first
+          # to go under node memory pressure.
+          # There is no CPU limit, to avoid CFS throttling on query bursts.
+          resources:
+            requests:
+              cpu: "1"
+              memory: 3Gi
+            limits:
+              memory: 3Gi
+          # /health returns 204 once the server accepts connections. It needs no
+          # credentials.
+          #
+          # startupProbe: at boot, TypeDB opens every database and replays its
+          # write-ahead log, which takes longer as data grows. Allow up to
+          # 5 minutes (60 x 5s). Raise failureThreshold for large databases.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          # readinessProbe: removes the pod from the `typedb` Service while it is
+          # not answering.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          # No livenessProbe on purpose. If the kubelet restarts the only replica
+          # of a database, it causes an outage and a WAL replay, and fixes
+          # nothing a crash would not already have restarted.
+          volumeMounts:
+            # Mount the volume here because the image's data directory is
+            # /var/lib/typedb/data. Every database, its write-ahead log, and the
+            # user store (including the admin password) live under this path.
+            # Logs also go to stdout (`kubectl logs`).
+            - name: data
+              mountPath: /var/lib/typedb/data
+  volumeClaimTemplates:
+    # Creates PVC `data-typedb-0`. The PVC is kept when the StatefulSet is
+    # deleted, and deleting it deletes the database.
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/name: typedb
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        # Leave unset to use the cluster's default StorageClass, or name one.
+        # Either way, use a StorageClass whose CSI driver supports VolumeSnapshots,
+        # or the backups in snapshot.yaml will not work.
+        # storageClassName: <your-snapshot-capable-class>
+        resources:
+          requests:
+            storage: 10Gi
