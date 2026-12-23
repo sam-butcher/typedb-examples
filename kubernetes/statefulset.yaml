@@ -48,19 +48,22 @@ spec:
               containerPort: 8000
             - name: diagnostics
               containerPort: 4104
-          # Memory is sized from the two flags above:
-          #   cache-size (1gb) + write-buffers-limit (512mb) + 1-2 GiB for queries
-          #   and the process itself = 3Gi.
+          # Memory must be at least the two flags above, plus overhead dependent
+          # on the expected workload. This example allows 2 GiB of overhead:
+          #   cache-size (1gb) + write-buffers-limit (512mb) + 2 GiB = 3.5 GiB,
+          #   rounded up to 4Gi.
+          # Large queries and many concurrent transactions need more. If the pod
+          # is OOMKilled, raise this.
           # Change the flags and this together. Requests equal limits, so the
-          # scheduler reserves what TypeDB will use, and the pod is not the first
-          # to go under node memory pressure.
+          # scheduler reserves the full amount, and the pod is not the first to
+          # go under node memory pressure.
           # There is no CPU limit, to avoid CFS throttling on query bursts.
           resources:
             requests:
               cpu: "1"
-              memory: 3Gi
+              memory: 4Gi
             limits:
-              memory: 3Gi
+              memory: 4Gi
           # /health returns 204 once the server accepts connections. It needs no
           # credentials.
           #
@@ -91,9 +94,16 @@ spec:
             # Logs also go to stdout (`kubectl logs`).
             - name: data
               mountPath: /var/lib/typedb/data
+  # Keep the data PVC if the StatefulSet is deleted or scaled to zero. Retain is
+  # the Kubernetes default, but it is set here so the database never depends on
+  # it. The restore steps in README.md scale to zero and rely on this.
+  # Requires Kubernetes 1.27 or later.
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
   volumeClaimTemplates:
-    # Creates PVC `data-typedb-0`. The PVC is kept when the StatefulSet is
-    # deleted, and deleting it deletes the database.
+    # Creates PVC `data-typedb-0`. Deleting the PVC usually deletes the database
+    # as well, because most StorageClasses have reclaimPolicy: Delete.
     - metadata:
         name: data
         labels:

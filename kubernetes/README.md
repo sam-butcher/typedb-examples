@@ -12,7 +12,7 @@ Plain, commented manifests that run a single TypeDB CE 3.15 server. It has persi
 
 ## Prerequisites
 
-The cluster needs a CSI driver that supports snapshots, the snapshot CRDs and controller (`kubectl get crd volumesnapshots.snapshot.storage.k8s.io`), and a default `VolumeSnapshotClass`. Most managed clusters provide all of these. If yours has no default class, annotate one with `snapshot.storage.kubernetes.io/is-default-class: "true"`, or set `volumeSnapshotClassName` in `snapshot.yaml`.
+The cluster needs Kubernetes 1.27 or later, a CSI driver that supports snapshots, the snapshot CRDs and controller (`kubectl get crd volumesnapshots.snapshot.storage.k8s.io`), and a default `VolumeSnapshotClass`. Most managed clusters provide all of these. If yours has no default class, annotate one with `snapshot.storage.kubernetes.io/is-default-class: "true"`, or set `volumeSnapshotClassName` in `snapshot.yaml`.
 
 ## Quick start
 
@@ -38,7 +38,7 @@ curl -X POST localhost:8000/v1/signin -H 'Content-Type: application/json' \
 
 ## Configuration
 
-Set server options as flags in the container `args` in `statefulset.yaml`. The flag names follow `config.yml`. Memory is governed by `--storage.rocksdb.cache-size` (default `1gb`) and `--storage.rocksdb.write-buffers-limit` (default `512mb`). Set the memory limit to cache + write buffers + 1–2 GiB. To turn off anonymous usage reporting, add `--diagnostics.reporting.metrics=false` and `--diagnostics.reporting.errors=false`.
+Set server options as flags in the container `args` in `statefulset.yaml`. The flag names follow `config.yml`. Memory is governed by `--storage.rocksdb.cache-size` (default `1gb`) and `--storage.rocksdb.write-buffers-limit` (default `512mb`). The memory limit must be at least cache + write buffers, plus overhead dependent on the expected workload. These manifests allow 2 GiB of overhead, which gives 4Gi with the defaults. To turn off anonymous usage reporting, add `--diagnostics.reporting.metrics=false` and `--diagnostics.reporting.errors=false`.
 
 ## Password
 
@@ -75,4 +75,4 @@ Prometheus metrics are served at `:4104/diagnostics` without authentication. The
 
 ## Exposing externally
 
-These manifests do not expose TypeDB outside the cluster. The HTTP port (8000) is the simpler one to expose. gRPC (1729) needs an Ingress or load balancer that supports HTTP/2 end to end. Either way, turn on TLS first with the `--server.encryption.*` flags, because credentials are otherwise sent in plaintext.
+These manifests do not expose TypeDB outside the cluster. To do so, turn on TLS with the `--server.encryption.*` flags, because credentials are otherwise sent in plaintext. Then add a Service of `type: LoadBalancer` for ports `grpc` and `http`. This creates a TCP load balancer, which passes gRPC and HTTP through unchanged. Don't expose `diagnostics`, which has no authentication.
